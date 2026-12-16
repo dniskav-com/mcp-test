@@ -21,6 +21,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { registerNoteTools } from "./tools/notes.js";
 
+function timingSafeCompare(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return require("crypto").timingSafeEqual(bufA, bufB);
+}
+
 // ─────────────────────────────────────────────
 // CONFIGURACIÓN
 // ─────────────────────────────────────────────
@@ -30,6 +37,10 @@ const PORT = process.env.PORT ? parseInt(process.env.PORT) : 3000;
 // API Key para autenticación — se configura como variable de entorno en Docker.
 // Si no está definida, el servidor arranca sin protección (solo para desarrollo local).
 const API_KEY = process.env.API_KEY;
+if (process.env.NODE_ENV === 'production' && !API_KEY) {
+  console.error('[notes-mcp] FATAL: API_KEY requerida en producción');
+  process.exit(1);
+}
 
 // ─────────────────────────────────────────────
 // HONO — rutas propias (health, futuras APIs)
@@ -57,10 +68,15 @@ const server = http.createServer(async (req, res) => {
   if (url === "/mcp" && req.method === "POST") {
     // Validación de API Key — si está configurada, la request debe incluirla
     // en el header "x-api-key". Si no coincide, respondemos 401.
-    if (API_KEY && req.headers["x-api-key"] !== API_KEY) {
-      res.writeHead(401, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "Unauthorized" }));
-      return;
+    const providedKey = req.headers["x-api-key"];
+    const keyStr = Array.isArray(providedKey) ? providedKey[0] : providedKey;
+    if (API_KEY) {
+      const valid = !!keyStr && timingSafeCompare(keyStr, API_KEY);
+      if (!valid) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+      }
     }
     // Leemos el body del request manualmente
     const chunks: Buffer[] = [];
